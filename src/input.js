@@ -24,6 +24,10 @@ export class Input {
     this.pointerLocked = false; this.anyInput = false; this.lastPadButtons = [];
     this.onLockChange = null; this.onAnyInput = null; this.lastActive = performance.now();
     this.invertY = false; this.onDeviceChange = null;
+    this.isTouch = (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    this.touchMove = { x: 0, y: 0 };
+    this.touchLookDelta = { x: 0, y: 0 };
+    if (this.isTouch) this._setupTouchControls();
 
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
@@ -33,8 +37,8 @@ export class Input {
       this.anyInput = true;
     });
     window.addEventListener('keyup', (e) => { const a = KEYMAP[e.code]; if (a) this.keys[a] = false; if (!e.shiftKey) this.keys.sprint = false; });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.keys = {}; this.mouseBtns = {}; } });
-    window.addEventListener('blur', () => { this.keys = {}; this.mouseBtns = {}; });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.keys = {}; this.mouseBtns = {}; this._clearTouchState(); } });
+    window.addEventListener('blur', () => { this.keys = {}; this.mouseBtns = {}; this._clearTouchState(); });
     this.padState = {}; this.padPrev = {};
     document.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked) return;
@@ -57,6 +61,115 @@ export class Input {
       if (this.onLockChange) this.onLockChange(this.pointerLocked);
     });
     window.addEventListener('gamepadconnected', (e) => { this.gamepadIndex = e.gamepad.index; });
+  }
+
+  _setupTouchControls() {
+    document.documentElement.classList.add('touch-device');
+    const controls = document.createElement('div');
+    controls.id = 'touch-controls';
+    controls.className = 'touch-controls';
+    controls.innerHTML = `
+      <div class="touch-look" aria-label="Look area"></div>
+      <div class="touch-stick" aria-label="Move"><div class="touch-stick-base"><i class="touch-stick-knob"></i></div></div>
+      <div class="touch-actions">
+        <button type="button" data-action="fire" class="touch-action touch-fire" aria-label="Fire">FIRE</button>
+        <button type="button" data-action="aim" class="touch-action touch-aim" aria-label="Aim">AIM</button>
+        <button type="button" data-action="jump" class="touch-action touch-jump" aria-label="Jump">JUMP</button>
+        <button type="button" data-action="crouch" class="touch-action touch-crouch" aria-label="Slide">SLIDE</button>
+        <button type="button" data-action="grapple" class="touch-action touch-grapple" aria-label="Grapple">HOOK</button>
+        <button type="button" data-action="melee" class="touch-action touch-melee" aria-label="Melee">MELEE</button>
+        <button type="button" data-action="reload" class="touch-action touch-reload" aria-label="Reload">RELOAD</button>
+        <button type="button" data-action="grenade" class="touch-action touch-grenade" aria-label="Grenade">GRENADE</button>
+        <button type="button" data-action="nextWeapon" class="touch-action touch-next" aria-label="Next weapon">WEAPON</button>
+        <button type="button" data-action="sprint" class="touch-action touch-sprint" aria-label="Sprint">SPRINT</button>
+        <button type="button" data-action="pause" class="touch-action touch-pause" aria-label="Pause">Ⅱ</button>
+      </div>`;
+    document.body.appendChild(controls);
+    this.touchActions = [...controls.querySelectorAll('[data-action]')].map((button) => button.dataset.action);
+
+    const stick = controls.querySelector('.touch-stick');
+    const knob = controls.querySelector('.touch-stick-knob');
+    this.touchStickPointer = null;
+    const updateStick = (e) => {
+      const r = stick.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const max = r.width * 0.32, len = Math.hypot(dx, dy);
+      if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.touchMove.x = dx / max;
+      this.touchMove.y = -dy / max;
+      this._markTouchInput();
+    };
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); this.touchStickPointer = e.pointerId; stick.setPointerCapture(e.pointerId);
+      this._markTouchInput(); updateStick(e);
+    });
+    stick.addEventListener('pointermove', (e) => { if (e.pointerId === this.touchStickPointer) { e.preventDefault(); updateStick(e); } });
+    const releaseStick = (e) => {
+      if (e.pointerId !== this.touchStickPointer) return;
+      this.touchStickPointer = null; this.touchMove.x = 0; this.touchMove.y = 0;
+      knob.style.transform = 'translate(0, 0)';
+    };
+    stick.addEventListener('pointerup', releaseStick);
+    stick.addEventListener('pointercancel', releaseStick);
+
+    const look = controls.querySelector('.touch-look');
+    this.touchLookPointer = null;
+    let lx = 0, ly = 0;
+    look.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); this.touchLookPointer = e.pointerId; lx = e.clientX; ly = e.clientY;
+      look.setPointerCapture(e.pointerId); this._markTouchInput();
+    });
+    look.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.touchLookPointer) return;
+      e.preventDefault();
+      this.touchLookDelta.x -= (e.clientX - lx) * 0.006;
+      this.touchLookDelta.y -= (e.clientY - ly) * 0.006;
+      lx = e.clientX; ly = e.clientY; this._markTouchInput();
+    });
+    const releaseLook = (e) => { if (e.pointerId === this.touchLookPointer) this.touchLookPointer = null; };
+    look.addEventListener('pointerup', releaseLook);
+    look.addEventListener('pointercancel', releaseLook);
+
+    for (const button of controls.querySelectorAll('[data-action]')) {
+      const action = button.dataset.action;
+      button.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); button.setPointerCapture(e.pointerId);
+        let pointers = this.touchActionPointers.get(action);
+        if (!pointers) { pointers = new Set(); this.touchActionPointers.set(action, pointers); }
+        pointers.add(e.pointerId);
+        this.keys[action] = true; this._markTouchInput();
+      });
+      const release = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const pointers = this.touchActionPointers.get(action);
+        if (pointers) { pointers.delete(e.pointerId); this.keys[action] = pointers.size > 0; }
+      };
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+    }
+    this.touchActionPointers = new Map();
+    this.touchStickKnob = knob;
+  }
+
+  _markTouchInput() {
+    if (this.usingGamepad && this.onDeviceChange) this.onDeviceChange(false);
+    this.usingGamepad = false; this.anyInput = true; this.lastActive = performance.now();
+  }
+
+  _clearTouchState() {
+    this.touchMove.x = 0; this.touchMove.y = 0;
+    this.touchLookDelta.x = 0; this.touchLookDelta.y = 0;
+    this.touchStickPointer = null; this.touchLookPointer = null;
+    if (this.touchStickKnob) this.touchStickKnob.style.transform = 'translate(0, 0)';
+    if (this.touchActionPointers) this.touchActionPointers.clear();
+    for (const action of this.touchActions || []) this.keys[action] = false;
+  }
+
+  setTouchActive(active) {
+    const enabled = !!active && this.isTouch;
+    document.body.classList.toggle('touch-active', enabled);
+    if (!enabled) this._clearTouchState();
   }
 
   // browsers refuse a new pointer lock for about a second after Esc released the last one, so a
@@ -86,10 +199,12 @@ export class Input {
     if (this.wheel > 0) s.nextWeapon = true; else if (this.wheel < 0) s.prevWeapon = true; this.wheel = 0;
 
     // movement from keys
-    let mx = (s.right ? 1 : 0) - (s.left ? 1 : 0);
-    let my = (s.forward ? 1 : 0) - (s.back ? 1 : 0);
+    let mx = (s.right ? 1 : 0) - (s.left ? 1 : 0) + this.touchMove.x;
+    let my = (s.forward ? 1 : 0) - (s.back ? 1 : 0) + this.touchMove.y;
     // look from mouse
     let lx = -this.mx * this.mouseSens, ly = -this.my * this.mouseSens; this.mx = 0; this.my = 0;
+    lx += this.touchLookDelta.x; ly += this.touchLookDelta.y;
+    this.touchLookDelta.x = 0; this.touchLookDelta.y = 0;
 
     const pad = this._getPad(); const padS = {};
     if (pad) {
