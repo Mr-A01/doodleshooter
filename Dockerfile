@@ -1,10 +1,10 @@
-# 涂鸦街区 (Doodle District) - 静态站点 Dockerfile
+# Doodle District - static site Dockerfile
 FROM nginx:1.27-alpine
 
-# 站点文件复制到 nginx 默认站点目录
+# Copy site files to the default nginx document root
 COPY . /usr/share/nginx/html
 
-# 静态资源缓存策略：vendor 下的是不可变库文件，长缓存；其余短缓存
+# Cache policy: vendor files are immutable and get a long cache; other files get a short cache
 RUN printf 'server {\n\
     listen 80;\n\
     server_name _;\n\

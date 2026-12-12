@@ -48,6 +48,10 @@ join a match already in progress. The host's browser keeps score; each player ru
 
 On-screen hints follow whichever device you touched last.
 
+On phones and tablets, start a game and use the left virtual stick to move, drag on the right side
+to look, and tap/hold the on-screen action buttons to play. Touch controls automatically hide in
+menus and pause screens; landscape orientation gives the most room.
+
 ## Weapons and gear
 
 Rifle, shotgun, sniper (with scope) and a katana. Holding block with the katana parries
